@@ -12,7 +12,7 @@ from runpod.serverless.utils.rp_validator import validate
 from input_schema import INPUT_SCHEMA
 from services.video_processor import VideoProcessorService
 from utils.cleanup_manager import CleanupManager
-from edream_sdk.client import create_edream_client
+from infinidream.client import create_client
 
 logging.basicConfig(
     level=logging.INFO,
@@ -24,7 +24,7 @@ BACKEND_URL = os.getenv("BACKEND_URL")
 BACKEND_API_KEY = os.getenv("BACKEND_API_KEY")
 edream_client = None
 if BACKEND_URL and BACKEND_API_KEY:
-    edream_client = create_edream_client(backend_url=BACKEND_URL, api_key=BACKEND_API_KEY)
+    edream_client = create_client(backend_url=BACKEND_URL, api_key=BACKEND_API_KEY)
 else:
     logger.warning("BACKEND_URL or BACKEND_API_KEY not set; video_uuid will be unsupported.")
 
