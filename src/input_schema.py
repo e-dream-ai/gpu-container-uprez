@@ -1,3 +1,4 @@
+from utils.rife_scale import AUTO_RIFE_SCALE, DEFAULT_RIFE_SCALE, SUPPORTED_RIFE_SCALES
 from utils.upscale_config import (
     DEFAULT_UPSCALE_FACTOR,
     SKIP_UPSCALE_FACTOR,
@@ -42,6 +43,16 @@ INPUT_SCHEMA = {
         'default': 2,
         'constraints': lambda x: x in [1, 2, 4, 8],
         'description': 'Frame interpolation factor (1x = skip, 2x, 4x, or 8x)'
+    },
+    'rife_scale': {
+        'type': float,
+        'required': False,
+        'default': DEFAULT_RIFE_SCALE,
+        'constraints': lambda x: x == AUTO_RIFE_SCALE or x in SUPPORTED_RIFE_SCALES,
+        'description': (
+            'Scale RIFE estimates motion at (0 = auto from the motion; 0.5 follows fast moves '
+            'such as zooms, 2 finer detail; supported: 0.25, 0.5, 1, 2)'
+        )
     },
     'output_fps': {
         'type': int,
