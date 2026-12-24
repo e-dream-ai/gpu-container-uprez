@@ -15,6 +15,7 @@ from services.upscaler_service import UpscalerService
 from services.interpolator_service import InterpolatorService
 from utils.cleanup_manager import CleanupManager
 from utils.input_validator import InputValidator
+from utils.rife_scale import DEFAULT_RIFE_SCALE
 from utils.upscale_config import DEFAULT_UPSCALE_FACTOR
 from utils.video_types import CodecParams, ProgressCallback, VideoInfo
 
@@ -32,6 +33,7 @@ class ProcessingOptions:
     tile_size: int
     tile_padding: int
     quality: str
+    rife_scale: float
 
 
 def stage_progress(callback: ProgressCallback, start: float, end: float) -> ProgressCallback:
@@ -136,6 +138,7 @@ class VideoProcessorService:
                 interpolation_factor=options.interpolation_factor,
                 frame_cache=frame_cache,
                 progress_callback=stage_progress(progress, 0.45, 0.85),
+                rife_scale=options.rife_scale,
             )
             self._require_frames(interpolated_dir, len(chunk.frames) * options.interpolation_factor)
             if not chunk.is_final:
@@ -229,6 +232,7 @@ class VideoProcessorService:
         tile_padding: int = 10,
         quality: str = 'high',
         progress_callback: ProgressCallback | None = None,
+        rife_scale: float = DEFAULT_RIFE_SCALE,
     ) -> Path:
         last_progress = 0.0
 
@@ -252,6 +256,7 @@ class VideoProcessorService:
                 tile_size=tile_size,
                 tile_padding=tile_padding,
                 quality=quality,
+                rife_scale=rife_scale,
             )
             update_progress(5.0)
             with TemporaryDirectory(prefix='chunks_', dir=self.temp_dir) as workspace:

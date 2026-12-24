@@ -17,10 +17,16 @@ Input Video → Frame Extraction → Real-ESRGAN Upscaling → RIFE Interpolatio
   "video_url": "https://example.com/input.mp4",
   "upscale_factor": 2, // 1 (skip), 2, or 4
   "interpolation_factor": 2, // 2, 4, or 8
+  "rife_scale": 0, // 0 (auto), 0.25, 0.5, 1, or 2
   "output_fps": 30, // 1-120
   "output_format": "mp4" // mp4, webm, avi
 }
 ```
+
+`rife_scale` is the scale RIFE estimates motion at. Below 1 it follows bigger moves, such as a fast zoom;
+2 looks at finer detail. `0` (the default) picks a scale for each pair of frames from how far the picture moves
+between them: 1 up to 60 px, 0.5 up to 180 px, 0.25 beyond. RIFE runs after upscaling, so the pixels are those
+of the upscaled frames.
 
 ### Output
 
@@ -31,6 +37,7 @@ Input Video → Frame Extraction → Real-ESRGAN Upscaling → RIFE Interpolatio
   "processing_info": {
     "upscale_factor": 2,
     "interpolation_factor": 2,
+    "rife_scale": 0,
     "output_fps": 30,
     "output_format": "mp4"
   }

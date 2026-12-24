@@ -3,7 +3,7 @@ import os
 import shutil
 from contextlib import nullcontext
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Iterator, List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -13,6 +13,13 @@ from tqdm import tqdm
 from services.model_loader import ModelLoader
 from services.preview_encoder import PreviewService
 from utils.frame_budget import pixel_scaled_batch_size
+from utils.rife_scale import (
+    AUTO_RIFE_SCALE,
+    DEFAULT_RIFE_SCALE,
+    auto_scale,
+    measure_motion,
+    pad_multiple,
+)
 from utils.video_types import ProgressCallback
 
 logger = logging.getLogger(__name__)
@@ -57,6 +64,7 @@ class InterpolatorService:
         progress_callback: ProgressCallback | None = None,
         preview_max_side: Optional[int] = None,
         preview_jpeg_quality: Optional[int] = None,
+        rife_scale: float = DEFAULT_RIFE_SCALE,
     ) -> None:
         if not input_frames:
             raise ValueError('No input frames provided for interpolation')
@@ -112,7 +120,10 @@ class InterpolatorService:
             rife_model = self.model_loader.load_rife_model()
             self._use_fp16 = bool(getattr(rife_model, 'use_fp16', False))
             logger.info('RIFE model loaded successfully')
-            self._target_size = self._determine_safe_size(input_frames)
+            pair_scales = self._pair_scales(input_frames, rife_scale)
+            self._target_size = self._determine_safe_size(
+                input_frames, pad_multiple(min(pair_scales))
+            )
             if self._target_size is None:
                 raise RuntimeError(
                     "Failed to determine a safe target size for interpolation"
@@ -151,11 +162,11 @@ class InterpolatorService:
             for pos in range((num_inputs - 1) * factor + 1, desired_total_frames):
                 self._copy_frame(input_frames[-1], output_dir, pos)
 
-            work_items: List[Tuple[int, int, float, int]] = []
+            work_items: List[Tuple[int, int, float, int, float]] = []
             for i in range(num_inputs - 1):
                 for k, t in enumerate(timesteps):
                     out_pos = i * factor + 1 + k
-                    work_items.append((i, i + 1, t, out_pos))
+                    work_items.append((i, i + 1, t, out_pos, pair_scales[i]))
 
             _infer_device = (
                 torch.device('cuda') if torch.cuda.is_available() else torch.device('cpu')
@@ -196,8 +207,7 @@ class InterpolatorService:
                 pbar.update(desired_total_frames - total_items)
 
                 done_items = 0
-                for start in range(0, total_items, batch_size):
-                    chunk = work_items[start : start + batch_size]
+                for chunk in self._batches(work_items, batch_size):
                     last_frame_bgr = self._process_interpolation_chunk(
                         chunk, input_frames, output_dir, rife_model
                     )
@@ -240,9 +250,48 @@ class InterpolatorService:
             self._bgr_cache = None
             self._cpu_tensor_cache = None
 
+    @staticmethod
+    def _batches(
+        work_items: List[Tuple[int, int, float, int, float]], batch_size: int
+    ) -> Iterator[List[Tuple[int, int, float, int, float]]]:
+        """Runs of up to batch_size items; a batch never mixes RIFE scales."""
+        batch: List[Tuple[int, int, float, int, float]] = []
+        for item in work_items:
+            if batch and (len(batch) == batch_size or item[4] != batch[0][4]):
+                yield batch
+                batch = []
+            batch.append(item)
+        if batch:
+            yield batch
+
+    def _pair_scales(self, input_frames: List[Path], rife_scale: float) -> List[float]:
+        """The RIFE scale for each pair of neighbouring frames."""
+        pairs = len(input_frames) - 1
+        if rife_scale != AUTO_RIFE_SCALE:
+            logger.info(f"RIFE scale {rife_scale}")
+            return [rife_scale] * pairs
+
+        def load(path: Path) -> np.ndarray:
+            frame = self._bgr_cache.get(path) if self._bgr_cache is not None else None
+            if frame is None:
+                frame = cv2.imread(str(path))
+            if frame is None:
+                raise RuntimeError(f"Could not load frame: {path}")
+            return frame
+
+        scales = []
+        previous = load(input_frames[0])
+        for path in input_frames[1:]:
+            current = load(path)
+            scales.append(auto_scale(measure_motion(previous, current)))
+            previous = current
+        counts = {scale: scales.count(scale) for scale in sorted(set(scales))}
+        logger.info(f"RIFE scale auto, pairs per scale: {counts}")
+        return scales
+
     def _process_interpolation_chunk(
         self,
-        chunk: List[Tuple[int, int, float, int]],
+        chunk: List[Tuple[int, int, float, int, float]],
         input_frames: List[Path],
         output_dir: Path,
         rife_model,
@@ -262,7 +311,7 @@ class InterpolatorService:
             dtype=img0.dtype,
         ).view(-1, 1, 1, 1)
 
-        output = self._run_rife_with_oom_split(rife_model, img0, img1, timesteps)
+        output = self._run_rife_with_oom_split(rife_model, img0, img1, timesteps, chunk[0][4])
 
         last_frame_bgr: Optional[np.ndarray] = None
         for b, item in enumerate(chunk):
@@ -282,6 +331,7 @@ class InterpolatorService:
         img0: torch.Tensor,
         img1: torch.Tensor,
         timesteps: torch.Tensor,
+        scale: float,
     ) -> torch.Tensor:
         autocast_context = (
             torch.autocast(device_type='cuda', dtype=torch.float16)
@@ -290,7 +340,7 @@ class InterpolatorService:
         )
         try:
             with torch.inference_mode(), autocast_context:
-                return rife_model.inference(img0, img1, timesteps)
+                return rife_model.inference(img0, img1, timesteps, scale)
         except torch.cuda.OutOfMemoryError:
             if img0.shape[0] == 1:
                 raise
@@ -301,10 +351,10 @@ class InterpolatorService:
                 f"retrying as {mid}+{img0.shape[0] - mid}"
             )
             first = self._run_rife_with_oom_split(
-                rife_model, img0[:mid], img1[:mid], timesteps[:mid]
+                rife_model, img0[:mid], img1[:mid], timesteps[:mid], scale
             )
             second = self._run_rife_with_oom_split(
-                rife_model, img0[mid:], img1[mid:], timesteps[mid:]
+                rife_model, img0[mid:], img1[mid:], timesteps[mid:], scale
             )
             return torch.cat((first, second), dim=0)
 
@@ -359,7 +409,9 @@ class InterpolatorService:
         if not written:
             raise RuntimeError(f'Failed to write interpolated frame: {output_path}')
 
-    def _determine_safe_size(self, frames: List[Path]) -> Optional[Tuple[int, int]]:
+    def _determine_safe_size(
+        self, frames: List[Path], multiple: int = 64
+    ) -> Optional[Tuple[int, int]]:
         max_h: Optional[int] = None
         max_w: Optional[int] = None
         for frame_path in frames:
@@ -379,8 +431,8 @@ class InterpolatorService:
         def ceil_to_multiple(value: int, multiple: int) -> int:
             return ((value + multiple - 1) // multiple) * multiple
 
-        safe_h = max(64, ceil_to_multiple(max_h, 64))
-        safe_w = max(64, ceil_to_multiple(max_w, 64))
+        safe_h = max(multiple, ceil_to_multiple(max_h, multiple))
+        safe_w = max(multiple, ceil_to_multiple(max_w, multiple))
         return (safe_h, safe_w)
 
     def _fit_to_size(self, img: np.ndarray, target_h: int, target_w: int) -> np.ndarray:

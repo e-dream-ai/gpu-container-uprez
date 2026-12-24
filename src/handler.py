@@ -165,6 +165,7 @@ def handler(job: Dict[str, Any]) -> Dict[str, Any]:
             tile_size=params['tile_size'],
             tile_padding=params['tile_padding'],
             quality=params['quality'],
+            rife_scale=params['rife_scale'],
             progress_callback=progress_callback
         )
 
@@ -176,6 +177,7 @@ def handler(job: Dict[str, Any]) -> Dict[str, Any]:
             'processing_info': {
                 'upscale_factor': params['upscale_factor'],
                 'interpolation_factor': params['interpolation_factor'],
+                'rife_scale': params['rife_scale'],
                 'output_fps': params['output_fps'],
                 'output_format': params['output_format']
             }
