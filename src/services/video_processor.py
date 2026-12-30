@@ -3,10 +3,11 @@ import os
 import shutil
 from collections.abc import Iterator
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import ceil, isfinite
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import perf_counter
 
 from services.model_loader import ModelLoader
 from services.frame_manager import FrameChunk, FrameManager
@@ -15,7 +16,13 @@ from services.upscaler_service import UpscalerService
 from services.interpolator_service import InterpolatorService
 from utils.cleanup_manager import CleanupManager
 from utils.input_validator import InputValidator
-from utils.rife_scale import DEFAULT_RIFE_SCALE
+from utils.rife_scale import (
+    AUTO_RIFE_SCALE,
+    DEFAULT_RIFE_SCALE,
+    MOTION_WIDTH,
+    dream_motion,
+    pick_scale,
+)
 from utils.upscale_config import DEFAULT_UPSCALE_FACTOR
 from utils.video_types import CodecParams, ProgressCallback, VideoInfo
 
@@ -162,6 +169,25 @@ class VideoProcessorService:
             callback(min(94.0, percent), preview)
         return report
 
+    def _resolve_rife_scale(
+        self, input_path: Path, width: int, height: int, options: ProcessingOptions
+    ) -> float:
+        """The scale for the whole dream: the one asked for, or picked from a first pass over the video."""
+        if options.interpolation_factor == 1:
+            return options.rife_scale
+        if options.rife_scale != AUTO_RIFE_SCALE:
+            logger.info(f'RIFE scale {options.rife_scale}')
+            return options.rife_scale
+        started = perf_counter()
+        with closing(self.frame_manager.iter_frames(input_path, max_width=MOTION_WIDTH)) as frames:
+            motion, pairs = dream_motion(frames, width * options.upscale_factor)
+        scale = pick_scale(motion, width * height * options.upscale_factor ** 2)
+        logger.info(
+            f'RIFE scale auto: {scale} for the whole dream, median motion {motion:.1f} px '
+            f'over {pairs} pairs, measured in {perf_counter() - started:.1f}s'
+        )
+        return scale
+
     def _process_chunks(
         self,
         decoded_frames: Iterator[bytes],
@@ -265,6 +291,9 @@ class VideoProcessorService:
                     if first_frame is None:
                         raise ValueError('Input video contains no frames')
                     video_info['width'], video_info['height'] = self.frame_manager.get_frame_dimensions(first_frame)
+                    options = replace(options, rife_scale=self._resolve_rife_scale(
+                        input_path, video_info['width'], video_info['height'], options,
+                    ))
                     chunks = self._process_chunks(
                         decoded_frames, first_frame, Path(workspace), video_info, options, update_progress,
                     )

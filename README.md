@@ -24,9 +24,10 @@ Input Video → Frame Extraction → Real-ESRGAN Upscaling → RIFE Interpolatio
 ```
 
 `rife_scale` is the scale RIFE estimates motion at. Below 1 it follows bigger moves, such as a fast zoom;
-2 looks at finer detail. `0` (the default) picks a scale for each pair of frames from how far the picture moves
-between them: 1 up to 60 px, 0.5 up to 180 px, 0.25 beyond. RIFE runs after upscaling, so the pixels are those
-of the upscaled frames.
+2 looks at finer detail. `0` (the default) picks one scale for the whole video, from a quick first pass that
+measures how far the picture moves between neighbouring frames. It uses the median: 2 up to 16 px, 1 up to 60 px,
+0.5 up to 130 px, 0.25 beyond. RIFE runs after upscaling, so the pixels are those of the upscaled frames. Auto
+never picks 2 for frames larger than 4K, to save GPU memory.
 
 ### Output
 

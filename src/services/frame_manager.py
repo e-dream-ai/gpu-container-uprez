@@ -51,7 +51,11 @@ class FrameManager:
         self.last_encode_params: CodecParams | None = None
         logger.info("FrameManager initialized")
 
-    def iter_frames(self, video_path: Path) -> Generator[bytes, None, None]:
+    def iter_frames(
+        self, video_path: Path, max_width: int | None = None
+    ) -> Generator[bytes, None, None]:
+        """The video's frames as PNGs, shrunk to max_width if they are wider."""
+        shrink = {'vf': f"scale='min({max_width},iw)':-1:flags=area"} if max_width else {}
         decode_modes = [True, False] if USE_HWACCEL_DECODE else [False]
         dimensions: tuple[int, int] | None = None
         for use_hwaccel in decode_modes:
@@ -66,6 +70,7 @@ class FrameManager:
                 vsync='0',
                 compression_level=FAST_PNG_COMPRESSION_LEVEL,
                 threads=FFMPEG_DECODE_THREADS,
+                **shrink,
             ).global_args('-nostdin', '-loglevel', 'error')
             yielded_frame = False
             with TemporaryFile(dir=self.temp_dir) as stderr:
